@@ -1,11 +1,19 @@
-# Merges Dependabot's minor and patch updates on their own, once the checks that
-# the main branch requires have passed. Major updates wait for a person. What
-# makes this safe is in place elsewhere: the cooldown in dependabot.yml, and the
-# ruleset that requires CI before any merge.
+# Merges Dependabot's minor and patch updates of the Python dependencies on
+# their own, once the checks that the main branch requires have passed. The
+# rest wait for a person: major updates; updates to GitHub Actions, which
+# change the CI that judges them (and GITHUB_TOKEN cannot merge workflow files);
+# and updates to Terraform providers, which change the infrastructure.
+# Security updates merge too, without the cooldown in dependabot.yml, which
+# GitHub does not apply to them: they fix a vulnerability that is already public.
 # https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions
+#
+# pull_request_target runs this file and its action as they are on main, not as
+# the pull request leaves them: an update to fetch-metadata gets no write token
+# before it is merged. It is safe here because the job checks out no code from
+# the pull request.
 name: Dependabot auto-merge
 
-on: pull_request
+on: pull_request_target
 
 permissions: {}
 
@@ -19,13 +27,27 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
     steps:
+      # fetch-metadata verifies only the first commit, so a commit that someone
+      # adds would merge unreviewed: auto-merge is turned off when one arrives,
+      # and only Dependabot's single commit merges.
+      - if: github.event.pull_request.commits != 1
+        run: |
+          if [ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi
       - id: metadata
+        if: github.event.pull_request.commits == 1
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      # Only on Dependabot's own events, so that a person who reopens the pull
+      # request does not turn auto-merge back on.
       - if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
-          || steps.metadata.outputs.update-type == 'version-update:semver-patch'
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ github.token }}
+          github.actor == 'dependabot[bot]'
+          && steps.metadata.outputs.package-ecosystem == 'uv'
+          && (steps.metadata.outputs.update-type == 'version-update:semver-minor'
+          || steps.metadata.outputs.update-type == 'version-update:semver-patch')
+        run: gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"

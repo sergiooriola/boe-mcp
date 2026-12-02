@@ -1,5 +1,7 @@
-# A new version has to be a week old before Dependabot proposes it: minor and
-# patch updates merge on their own once CI passes (dependabot-auto-merge.yml).
+# A new version has to be a week old before Dependabot proposes it. Python's
+# minor and patch updates merge on their own once CI passes
+# (dependabot-auto-merge.yml); its major updates come apart from the group, so
+# that one of them does not hold the others back.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -17,6 +19,7 @@ updates:
     groups:
       python:
         patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: terraform
     directories: [/infra, /infra/bootstrap]
     schedule:
