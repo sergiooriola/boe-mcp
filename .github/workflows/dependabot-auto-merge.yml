@@ -36,26 +36,29 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # GitHub keeps auto-merge on when someone with write access pushes, and
-      # fetch-metadata verifies only the first commit: anything that someone
-      # other than Dependabot does to the pull request turns auto-merge off, so
-      # a commit that a person adds or rewrites never merges unreviewed.
-      - if: github.actor != 'dependabot[bot]' || github.event.pull_request.commits != 1
-        run: |
-          enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
-          if [ "$enabled" = true ]; then
-            gh pr merge --disable-auto "$PR_URL"
-          fi
       - id: metadata
         if: github.actor == 'dependabot[bot]' && github.event.pull_request.commits == 1
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-      - if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
-          || steps.metadata.outputs.update-type == 'version-update:semver-patch'
+      # Every run decides from scratch, and turns auto-merge off when the pull
+      # request no longer qualifies: GitHub keeps it on after any push. Only
+      # Dependabot's own events count, so that a commit that a person adds or
+      # rewrites never merges unreviewed (fetch-metadata verifies only the first
+      # commit), and a person who reopens the pull request does not turn it on.
+      - if: ${{ !cancelled() }}
+        env:
+          FROM_DEPENDABOT: ${{ github.actor == 'dependabot[bot]' && github.event.pull_request.commits == 1 }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
         run: |
           files=$(gh pr view "$PR_URL" --json files --jq '[.files[].path] | join(" ")')
-          if [ "$files" = uv.lock ]; then
+          if [ "$FROM_DEPENDABOT" = true ] && [ "$files" = uv.lock ] && {
+            [ "$UPDATE_TYPE" = version-update:semver-minor ] ||
+              [ "$UPDATE_TYPE" = version-update:semver-patch ]
+          }; then
             gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
-          else
-            echo "::notice::It changes $files, not only uv.lock: it waits for a person."
+            exit
+          fi
+          echo "::notice::Not a minor or patch update by Dependabot alone that changes only uv.lock: it waits for a person."
+          enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$enabled" = true ]; then
+            gh pr merge --disable-auto "$PR_URL"
           fi
