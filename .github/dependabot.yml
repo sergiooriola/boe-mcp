@@ -1,17 +1,30 @@
+# A new version has to be a week old before Dependabot proposes it. Python's
+# minor and patch updates merge on their own once CI passes, if they change only
+# uv.lock (dependabot-auto-merge.yml): pyproject.toml changes only when a new
+# version falls outside its range, and the major updates come apart from the
+# group, so that one of them does not hold the others back.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
   - package-ecosystem: uv
     directory: /
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       python:
         patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: terraform
     directories: [/infra, /infra/bootstrap]
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
