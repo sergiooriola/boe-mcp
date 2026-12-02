@@ -1,8 +1,12 @@
 # A new version has to be a week old before Dependabot proposes it. Python's
-# minor and patch updates merge on their own once CI passes, if they change only
-# uv.lock (dependabot-auto-merge.yml): pyproject.toml changes only when a new
-# version falls outside its range, and the major updates come apart from the
-# group, so that one of them does not hold the others back.
+# major updates come apart from the group, so that one of them does not hold the
+# others back. The minor and patch ones would merge on their own once CI passes,
+# since increase-if-necessary should leave pyproject.toml alone when a new
+# version falls within its range, and dependabot-auto-merge.yml merges updates
+# that change only uv.lock. But Dependabot ignores that setting for uv and
+# raises the lower bounds, so its Python version updates wait for a person
+# until it applies the setting to uv:
+# https://github.com/dependabot/dependabot-core/issues/14908
 version: 2
 updates:
   - package-ecosystem: github-actions
