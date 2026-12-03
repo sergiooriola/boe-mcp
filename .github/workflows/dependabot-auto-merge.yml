@@ -1,0 +1,64 @@
+# Merges Dependabot's minor and patch updates of the Python dependencies on
+# their own, once the checks that the main branch requires have passed, if they
+# change only uv.lock: versions within the ranges that pyproject.toml allows.
+# The rest wait for a person: major updates, updates that widen a range,
+# updates to GitHub Actions, which change the CI that judges them (and
+# GITHUB_TOKEN cannot merge workflow files), and updates to Terraform providers,
+# which change the infrastructure. Security updates merge too,
+# without the cooldown in dependabot.yml, which GitHub does not apply to them:
+# they fix a vulnerability that is already public.
+# https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions
+#
+# The job runs only on Dependabot's uv branches, which never change a workflow,
+# so this file and its action run as main has them: an update to fetch-metadata
+# comes on a github_actions branch and never gets the write token.
+# (pull_request_target would do the same for every branch, but GitHub blocks it
+# by default in public repositories since 2 December 2026.)
+name: Dependabot auto-merge
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]'
+      && startsWith(github.event.pull_request.head.ref, 'dependabot/uv/')
+      && github.repository == 'sergiooriola/boe-mcp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: metadata
+        if: github.actor == 'dependabot[bot]' && github.event.pull_request.commits == 1
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+      # Every run decides from scratch, and turns auto-merge off when the pull
+      # request no longer qualifies: GitHub keeps it on after any push. Only
+      # Dependabot's own events count, so that a commit that a person adds or
+      # rewrites never merges unreviewed (fetch-metadata verifies only the first
+      # commit), and a person who reopens the pull request does not turn it on.
+      - if: ${{ !cancelled() }}
+        env:
+          FROM_DEPENDABOT: ${{ github.actor == 'dependabot[bot]' && github.event.pull_request.commits == 1 }}
+          UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
+        run: |
+          files=$(gh pr view "$PR_URL" --json files --jq '[.files[].path] | join(" ")')
+          if [ "$FROM_DEPENDABOT" = true ] && [ "$files" = uv.lock ] && {
+            [ "$UPDATE_TYPE" = version-update:semver-minor ] ||
+              [ "$UPDATE_TYPE" = version-update:semver-patch ]
+          }; then
+            gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+            exit
+          fi
+          echo "::notice::Not a minor or patch update by Dependabot alone that changes only uv.lock: it waits for a person."
+          enabled=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$enabled" = true ]; then
+            gh pr merge --disable-auto "$PR_URL"
+          fi
